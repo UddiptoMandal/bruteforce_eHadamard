@@ -1,6 +1,10 @@
 import numpy as np
 from scipy.linalg import svd
 from scipy.optimize import minimize_scalar
+import itertools
+import random
+import csv
+from sage.all import hadamard_matrix
 
 # =============================================================================
 # HYPERPARAMETERS & CONFIGURATION
@@ -446,6 +450,170 @@ def optimize_operator_splitting(A, k,
 
     return best_Q, best_eps
 
+
+# -----------------------------------------------------------------------------
+# Hadamard loop
+# -----------------------------------------------------------------------------
+def load_hadamard(filepath):
+    """Loads a Hadamard matrix from a text file where '+' is 1 and '-' is -1."""
+    with open(filepath, 'r') as f:
+        lines = f.read().strip().split('\n')
+    
+    matrix = []
+    for line in lines:
+        if not line:
+            continue
+        row = [1.0 if char == '+' else -1.0 for char in line.strip()]
+        matrix.append(row)
+    return np.array(matrix)
+
+def find_besties(k, hadamard_filepath, max_iters=20):
+    epochs = 5
+    
+    # Load the base Hadamard matrix
+    H = load_hadamard(hadamard_filepath)
+    N = H.shape[0]
+    
+    if N < k:
+        raise ValueError(f"Base Hadamard dimension ({N}) must be >= target k ({k}).")
+        
+    print(f"Loaded {N}x{N} Hadamard matrix. Target is {k}x{k}. Will drop {N-k} rows/cols.")
+
+    # # Generate all ways to choose k rows and k columns
+    # row_combs = list(itertools.combinations(range(N), k))
+    # col_combs = list(itertools.combinations(range(N), k))
+    
+    # # Shuffle to ensure we test a varied subset of removals, not just sequential ones
+    # rng = random.Random(SEED)
+    # rng.shuffle(row_combs)
+    # rng.shuffle(col_combs)
+    
+    # # Create the combinations and limit to max_iters (20)
+    # combo_pool = list(itertools.product(row_combs, col_combs))
+    # rng.shuffle(combo_pool)
+    # combo_pool = combo_pool[:max_iters]
+
+    # Generate the separate combinations (12,720 each, which is tiny and safe)
+    row_combs = list(itertools.combinations(range(N), k))
+    col_combs = list(itertools.combinations(range(N), k))
+    
+    rng = random.Random(SEED)
+    
+    # Randomly sample 'max_iters' pairs instead of building a 161-million item list
+    combo_pool = []
+    for _ in range(max_iters):
+        r = rng.choice(row_combs)
+        c = rng.choice(col_combs)
+        combo_pool.append((r, c))
+    
+    best_Q, best_eps = None, np.inf
+    best_Q_svd, best_eps_svd = None, np.inf
+    best_Q_gs, best_eps_gs = None, np.inf
+    best_Q_givens, best_eps_givens = None, np.inf
+    best_Q_givens_secant, best_eps_givens_secant = None, np.inf
+    best_Q_os, best_es_os = None, np.inf
+
+    for idx, (r_indices, c_indices) in enumerate(combo_pool):
+        print(f"\n--- Submatrix Iteration {idx+1}/{len(combo_pool)} ---")
+        
+        # Create A by keeping only the selected row and column indices (effectively dropping t rows/cols)
+        A = H[np.ix_(r_indices, c_indices)]
+        
+        # 1. Riemannian Gradient Descent
+        # Q_svd, Q, eps, eps_svd = optimize(A, k)
+        # if eps < best_eps:
+        #     best_Q, best_eps = Q, eps
+        # if eps_svd < best_eps_svd:
+        #     best_Q_svd, best_eps_svd = Q_svd, eps_svd
+    
+        # 2. Givens Rotations
+        # Q_givens, eps_givens = optimize_givens(A, k, p=P_NORM, epochs=GIVENS_EPOCHS)
+        # if eps_givens < best_eps_givens:
+        #     best_Q_givens, best_eps_givens = Q_givens, eps_givens
+
+        # 2.5. Givens Rotations with Secant Method
+        # Q_givens_secant, eps_givens_secant = optimize_givens_secant(A, k)
+        # if eps_givens_secant < best_eps_givens_secant:
+        #     best_Q_givens_secant, best_eps_givens_secant = Q_givens_secant, eps_givens_secant
+
+        # 3. Gram-Schmidt
+        # if np.linalg.matrix_rank(A) >= k:
+        #     Q_gs = gram_schmidt(A)
+        #     eps_gs = epsilon_hadamard(Q_gs, k)
+        #     if eps_gs < best_eps_gs:
+        #         best_Q_gs, best_eps_gs = Q_gs, eps_gs
+
+        # 4. Operator Splitting
+        Q_os, eps_os = optimize_operator_splitting(A, k)
+        if eps_os < best_es_os:
+            best_Q_os, best_es_os = Q_os, eps_os
+
+    return best_Q_os, best_es_os
+
+def find_best_hadamards(k, H, max_iters=10):
+    """
+    Finds best epsilon approximations for target dimension k by dropping
+    rows/cols from an existing Hadamard matrix H (numpy.ndarray).
+    """
+    N = H.shape[0]
+    
+    if N < k:
+        raise ValueError(f"Base Hadamard dimension ({N}) must be >= target k ({k}).")
+        
+    print(f"Testing target k = {k} (from {N}x{N} Hadamard, t = {N - k})...")
+
+    # Generate the separate row/col combinations
+    row_combs = list(itertools.combinations(range(N), k))
+    col_combs = list(itertools.combinations(range(N), k))
+    
+    rng = random.Random(SEED)
+    
+    # Randomly sample 'max_iters' pairs
+    combo_pool = []
+    for _ in range(max_iters):
+        r = rng.choice(row_combs)
+        c = rng.choice(col_combs)
+        combo_pool.append((r, c))
+    
+    best_Q, best_eps = None, np.inf
+    best_Q_svd, best_eps_svd = None, np.inf
+    best_Q_gs, best_eps_gs = None, np.inf
+    best_Q_givens, best_eps_givens = None, np.inf
+    best_Q_givens_secant, best_eps_givens_secant = None, np.inf
+    best_Q_os, best_es_os = None, np.inf
+
+    for idx, (r_indices, c_indices) in enumerate(combo_pool):
+        # Create submatrix A
+        A = H[np.ix_(r_indices, c_indices)]
+        
+        # 1. Riemannian Gradient Descent
+        # Q_svd, Q, eps, eps_svd = optimize(A, k)
+        # if eps < best_eps:
+        #     best_Q, best_eps = Q, eps
+
+        # 2. Givens Rotations
+        # Q_givens, eps_givens = optimize_givens(A, k, p=P_NORM, epochs=GIVENS_EPOCHS)
+        # if eps_givens < best_eps_givens:
+        #     best_Q_givens, best_eps_givens = Q_givens, eps_givens
+
+        # 2.5. Givens Rotations with Secant Method
+        # Q_givens_secant, eps_givens_secant = optimize_givens_secant(A, k)
+        # if eps_givens_secant < best_eps_givens_secant:
+        #     best_Q_givens_secant, best_eps_givens_secant = Q_givens_secant, eps_givens_secant
+
+        # 3. Gram-Schmidt
+        # if np.linalg.matrix_rank(A) >= k:
+        #     Q_gs = gram_schmidt(A)
+        #     eps_gs = epsilon_hadamard(Q_gs, k)
+        #     if eps_gs < best_eps_gs:
+        #         best_Q_gs, best_eps_gs = Q_gs, eps_gs
+
+        # 4. Operator Splitting
+        Q_os, eps_os = optimize_operator_splitting(A, k)
+        if eps_os < best_es_os:
+            best_Q_os, best_es_os = Q_os, eps_os
+
+    return best_Q_os, best_es_os
 # -----------------------------------------------------------------------------
 # Main Execution Loop
 # -----------------------------------------------------------------------------
@@ -501,51 +669,127 @@ def find_best(k):
 
     return best_Q, best_eps, best_Q_svd, best_eps_svd, best_Q_gs, best_eps_gs, best_Q_givens, best_eps_givens, best_Q_givens_secant, best_eps_givens_secant, best_Q_os, best_es_os
 
-if __name__ == "__main__":
-    k = 38
-    Q, eps, Q_svd, eps_svd, Q_gs, eps_gs, Q_givens, eps_givens, Q_givens_secant, eps_givens_secant, Q_os, eps_os = find_best(k)
+# ------------------------------------------------------------------------------------
+# Old loop, change besties to best for the old, random method
+# ------------------------------------------------------------------------------------
+# if __name__ == "__main__":
+#     k = 157
+#     hadamard_file = f"had.160.tpal.txt"
+#     Q, eps, Q_svd, eps_svd, Q_gs, eps_gs, Q_givens, eps_givens, Q_givens_secant, eps_givens_secant, Q_os, eps_os = find_besties(k, hadamard_file, max_iters=10)
 
-    # print(Q)
-    upper_bound = 1/(2*np.sqrt(k))
-    lower_bound = 1/(2*k)
+#     # print(Q)
+#     upper_bound = 1/(2*np.sqrt(k))
+#     lower_bound = 1/(2*k)
 
-    print(f"Upper bound for epsilon: {upper_bound}")
-    print(f"Lower bound for epsilon: {lower_bound}")
-    print("epsilon:", eps)
-    print("epsilon_svd:", eps_svd)
-    print("epsilon_gs:", eps_gs)
-    print("epsilon_givens_secant:", eps_givens_secant)
-    print("epsilon_givens:", eps_givens)
-    print("epsilon_os:", eps_os)
+#     print(f"Upper bound for epsilon: {upper_bound}")
+#     print(f"Lower bound for epsilon: {lower_bound}")
+#     print("epsilon:", eps)
+#     print("epsilon_svd:", eps_svd)
+#     print("epsilon_gs:", eps_gs)
+#     print("epsilon_givens_secant:", eps_givens_secant)
+#     print("epsilon_givens:", eps_givens)
+#     print("epsilon_os:", eps_os)
     
-# saving results
-    filename = f"epsilon_hadamard_new_results_k{k}.txt"
-    with open(filename, 'w') as f:
-        f.write(f"Epsilon-Hadamard Matrix Search Results\n")
-        f.write(f"Target Dimension k: {k}\n")
-        f.write("="*60 + "\n")
-        f.write(f"Upper bound for epsilon: {upper_bound:.8f}\n")
-        f.write(f"Lower bound for epsilon: {lower_bound:.8f}\n")
-        f.write("-" * 60 + "\n")
-        f.write(f"epsilon_svd:    {eps_svd:.8f}\n")
-        f.write(f"epsilon_gs:     {eps_gs:.8f}\n")
-        f.write(f"epsilon_rgd:    {eps:.8f}  (Riemannian Grad Descent)\n")
-        f.write(f"epsilon_givens: {eps_givens:.8f}\n")
-        f.write(f"epsilon_givens_secant: {eps_givens_secant:.8f}\n")
-        f.write(f"epsilon_os:     {eps_os:.8f}  (Operator Splitting)\n")
-        f.write("="*60 + "\n\n")
+# # saving results
+#     filename = f"epsilon_hadamard_new_results_k{k}.txt"
+#     with open(filename, 'w') as f:
+#         f.write(f"Epsilon-Hadamard Matrix Search Results\n")
+#         f.write(f"Target Dimension k: {k}\n")
+#         f.write("="*60 + "\n")
+#         f.write(f"Upper bound for epsilon: {upper_bound:.8f}\n")
+#         f.write(f"Lower bound for epsilon: {lower_bound:.8f}\n")
+#         f.write("-" * 60 + "\n")
+#         f.write(f"epsilon_svd:    {eps_svd:.8f}\n")
+#         f.write(f"epsilon_gs:     {eps_gs:.8f}\n")
+#         f.write(f"epsilon_rgd:    {eps:.8f}  (Riemannian Grad Descent)\n")
+#         f.write(f"epsilon_givens: {eps_givens:.8f}\n")
+#         f.write(f"epsilon_givens_secant: {eps_givens_secant:.8f}\n")
+#         f.write(f"epsilon_os:     {eps_os:.8f}  (Operator Splitting)\n")
+#         f.write("="*60 + "\n\n")
 
-        # Helper to neatly format and save the matrices
-        def write_matrix(name, eps_val, mat):
-            if mat is not None:
-                f.write(f"--- Best {name} Matrix (Epsilon: {eps_val:.8f}) ---\n")
-                np.savetxt(f, mat, fmt="%10.6f", delimiter="\t")
-                f.write("\n\n")
+#         # Helper to neatly format and save the matrices
+#         def write_matrix(name, eps_val, mat):
+#             if mat is not None:
+#                 f.write(f"--- Best {name} Matrix (Epsilon: {eps_val:.8f}) ---\n")
+#                 np.savetxt(f, mat, fmt="%10.6f", delimiter="\t")
+#                 f.write("\n\n")
 
-        # Write the top performing matrices
-        write_matrix("Operator Splitting", eps_os, Q_os)
-        write_matrix("Riemannian Gradient Descent", eps, Q)
-        write_matrix("Givens Rotations", eps_givens, Q_givens)
-        write_matrix("Givens Rotations (Secant)", eps_givens_secant, Q_givens_secant)
+#         # Write the top performing matrices
+#         write_matrix("Operator Splitting", eps_os, Q_os)
+#         write_matrix("Riemannian Gradient Descent", eps, Q)
+#         write_matrix("Givens Rotations", eps_givens, Q_givens)
+#         write_matrix("Givens Rotations (Secant)", eps_givens_secant, Q_givens_secant)
 
-    print(f"\n[+] Results successfully saved to {filename}")
+#     print(f"\n[+] Results successfully saved to {filename}")
+
+# ------------------------------------------------------------------------------------
+# new loop, for hadamard plotting
+# ------------------------------------------------------------------------------------
+if __name__ == "__main__":
+    # Specify the range of Hadamard orders 4n to iterate over (e.g., 4n from 8 to 200)
+    MIN_4N = 20
+    MAX_4N = 200
+    MAX_SUBMATRIX_ITERS = 10  # Number of random row/col deletion pairs to try
+
+    # Output file paths for t = 1, t = 2, t = 3
+    file_names = {
+        1: "results_t1.csv",
+        2: "results_t2.csv",
+        3: "results_t3.csv"
+    }
+
+    # Cleaned CSV headers targeting only Operator Splitting
+    headers = ["k", "4n", "t", "lower_bound", "upper_bound", "eps_os"]
+
+    # Initialize CSV files with headers
+    for t_val, fname in file_names.items():
+        with open(fname, mode='w', newline='') as f:
+            writer = csv.writer(f)
+            writer.writerow(headers)
+
+    print(f"[+] Starting sweep over Hadamard dimensions 4n from {MIN_4N} to {MAX_4N}...")
+
+    # Loop over all valid Hadamard dimensions 4n
+    for dim_4n in range(MIN_4N, MAX_4N + 1, 4):
+        print(f"\n==================================================")
+        print(f" Fetching {dim_4n}x{dim_4n} Hadamard Matrix via SageMath...")
+        print(f"==================================================")
+        
+        try:
+            # Construct Hadamard matrix using SageMath and convert to numpy array
+            sage_H = hadamard_matrix(dim_4n)
+            H = np.array(sage_H, dtype=float)
+        except Exception as e:
+            print(f"[-] Could not retrieve {dim_4n}x{dim_4n} Hadamard matrix from SageMath: {e}")
+            continue
+
+        # Evaluate for t = 1, 2, 3
+        for t in [1, 2, 3]:
+            k = dim_4n - t
+            if k <= 0:
+                continue
+
+            # --- Theoretical Bounds Calculations ---
+            lower_bound = 1.0 / (2.0 * k)
+
+            if t == 1:
+                upper_bound = 1.0 / (2.0 * np.sqrt(k))
+            elif t == 2:
+                upper_bound = 2.0 / np.sqrt(k)
+            elif t == 3:
+                upper_bound = 4.0 / np.sqrt(k)
+
+            # --- Run Operator Splitting ---
+            best_Q_os, eps_os = find_best_hadamards(k, H, max_iters=MAX_SUBMATRIX_ITERS)
+
+            # --- Save to corresponding CSV file ---
+            row_data = [k, dim_4n, t, lower_bound, upper_bound, eps_os]
+
+            csv_file = file_names[t]
+            with open(csv_file, mode='a', newline='') as f:
+                writer = csv.writer(f)
+                writer.writerow(row_data)
+
+            print(f"[+] t={t} (k={k}): Lower={lower_bound:.6f} | Upper={upper_bound:.6f} | eps_os={eps_os:.6f} -> Saved to {csv_file}")
+
+    print("\n[+] All dimension searches complete! Results saved in 'results_t1.csv', 'results_t2.csv', and 'results_t3.csv'.")
